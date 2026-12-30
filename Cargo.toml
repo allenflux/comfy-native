@@ -1,0 +1,26 @@
+[package]
+name = "comfy-native"
+version = "0.1.0"
+description = "CPU image conversion for ComfyUI"
+repository = "https://github.com/allenflux/comfy-native"
+edition = "2024"
+rust-version = "1.88"
+include = [
+    "/src/*.rs",
+    "/python/comfy_native/*.py",
+    "/python/comfy_native/py.typed",
+    "/pyproject.toml",
+    "/README.md",
+    "/tests/*.py",
+    "/benchmarks/*.py",
+]
+readme = "README.md"
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+half = "2.7"
+numpy = { version = "0.30", features = ["half"] }
+pyo3 = { version = "0.30", features = ["abi3-py310"] }
