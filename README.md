@@ -46,6 +46,8 @@ assert image_to_uint8(pixels).tolist() == [[0, 127, 255]]
 
 在 `GrowMask` 现有逐帧循环中，保留内存检查，在 SciPy 循环前尝试 `grow_mask`。在 `ImageColorToMask` 入口仅对 CPU 上无需梯度的 FP32 RGB(A) 张量尝试 `image_color_to_mask`。用 `torch.from_numpy` 接收成功结果。缺包、旧包或返回 `None` 时继续执行原代码。无需为加速把 GPU 张量搬到 CPU。
 
+**统一回退**　已接入的 ComfyUI 分支沿用 `COMFY_NATIVE_IMAGE`。默认自动启用，设置 `COMFY_NATIVE_IMAGE=0` 并重启后，遮罩和保存转换一起回到 SciPy、Torch 和 NumPy。移除设置后重启即可恢复。开关由接入层读取，直接调用本库的 Python 接口不受影响。
+
 在保存节点中，对单张 HWC 图像调用一次即可。文件名、元数据和编码参数继续使用原节点的逻辑。
 
 ```python
@@ -69,11 +71,13 @@ img = Image.fromarray(image_to_uint8(image.cpu().numpy()))
 
 - Apple M5 Pro，macOS arm64，Python 3.13.5，NumPy 2.5.5，Torch 2.15.0（6 线程），SciPy 1.18.1，Pillow 13.0.0。未加载生成模型，结果仅适用于这三组 CPU 工作流。
 - 两个常驻进程均安装 0.2.0、启用同一保存加速、关闭节点缓存，只切换遮罩后端。每个场景预热 2 对，再交替顺序计时 20 对。加速比按未舍入的中位数计算。120 份计时输出的 PNG 文件、元数据与预先记录的 0.1.0 原遮罩路径一致。每次均检查原生函数是否实际命中。
-- [工作流脚本](https://github.com/allenflux/comfy-native/blob/v0.2.0/benchmarks/masks.py) 需要已接入保存和遮罩加速的 ComfyUI 分支。接入层在启动时读取 `COMFY_NATIVE_MASK=0` 关闭遮罩加速，`COMFY_NATIVE_IMAGE=0` 单独关闭像素转换。两项开关由接入层实现。脚本会检查命中次数，防止把两次回退误测为加速。
+- 使用[当前工作流脚本](https://github.com/allenflux/comfy-native/blob/main/benchmarks/masks.py)和已接入的 ComfyUI 分支复测。默认对照组仅在测试子进程内模拟旧版缺少遮罩接口的情况，保留保存加速，复现上表的测试条件。传入 `--full-fallback` 后，对照组通过原有开关关闭所有原生操作，用于验证整体回退。两种模式均检查原生函数实际命中次数。
 
 ```sh
 # 在已接入的 ComfyUI 根目录执行。输出包含三份 API 工作流、逐轮计时和汇总。
 .venv/bin/python -B /path/to/comfy-native/benchmarks/masks.py --runs 20 --warmup 2 --out /tmp/mask-results
+# 用同一批输入验证保存和遮罩一起回退
+.venv/bin/python -B /path/to/comfy-native/benchmarks/masks.py --full-fallback --runs 20 --warmup 2 --out /tmp/fallback-results
 ```
 
 ## 0.1.0 · 像素保存历史基准
@@ -162,4 +166,4 @@ python -m pip install --no-index --find-links dist --only-binary=:all: --no-deps
 PYTHONPATH="$PWD/target/check:$COMFYUI" "$COMFYUI/.venv/bin/python" -B tests/check_comfyui.py -v
 ```
 
-脚本在导入节点前关闭两个加速开关，避免把扩展与自身比对。测试直接调用 SciPy 和 Torch 所在的原节点，覆盖 150 组双帧遮罩（两种核、扩张、收缩及零半径）、256 个色阶及半值两侧、RGB 与 RGBA 视图、无穷值和 24 张保存图片。如果出现差异，先回退对应节点并保留输入、精度、步长和差异位置，再补充回归用例。
+脚本在导入节点前设置 `COMFY_NATIVE_IMAGE=0`，避免把扩展与自身比对。测试直接调用 SciPy 和 Torch 所在的原节点，覆盖 150 组双帧遮罩（两种核、扩张、收缩及零半径）、256 个色阶及半值两侧、RGB 与 RGBA 视图、无穷值和 24 张保存图片。如果出现差异，先关闭加速并保留输入、精度、步长和差异位置，再补充回归用例。

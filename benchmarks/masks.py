@@ -49,13 +49,12 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def worker():
+def worker(mode):
     sys.path.insert(0, str(Path.cwd()))
     import comfy_native
     import numpy as np
     from PIL import Image
 
-    enabled = "COMFY_NATIVE_MASK" not in os.environ
     returns = Counter()
     times = {}
 
@@ -63,17 +62,20 @@ def worker():
         @wraps(fn)
         def counted(*args, **kwargs):
             value = fn(*args, **kwargs)
-            if value is not None and value is not False:
+            if value:
                 returns[name] += 1
             return value
         return counted
 
-    # Wrap before node imports so aliases in ComfyUI also point to these observers.
-    for name in MASKS.values():
-        if enabled or hasattr(comfy_native, name):
-            setattr(comfy_native, name, observe(getattr(comfy_native, name), name))
+    # Simulate the pixel-only 0.1 wheel in the isolated mask baseline.
+    if mode == "off":
+        for name in MASKS.values():
+            if hasattr(comfy_native, name):
+                delattr(comfy_native, name)
     backend = comfy_native._native
-    backend.convert = observe(backend.convert, "convert")
+    for name in ("convert", *MASKS.values()):
+        if mode == "on" or hasattr(backend, name):
+            setattr(backend, name, observe(getattr(backend, name), name))
 
     from comfy.cli_args import args
     args.cpu = args.offline = args.disable_assets = True
@@ -124,7 +126,8 @@ def worker():
         required = kinds.intersection(MASKS)
         if set(times) != required | {"total", "SaveImage"}:
             raise AssertionError(times)
-        expected = {"convert": 1, **{fn: int(enabled and key in required) for key, fn in MASKS.items()}}
+        expected = {"convert": int(mode != "fallback")}
+        expected.update({fn: int(mode == "on" and key in required) for key, fn in MASKS.items()})
         if returns != Counter(expected):
             raise AssertionError(f"Unexpected successful native returns {returns}, expected {expected}")
         times["masks"] = sum(times[k] for k in required)
@@ -156,13 +159,13 @@ def worker():
             print("RESULT", json.dumps(row), flush=True)
 
 
-def launch(name, out):
-    env = dict(os.environ, COMFY_NATIVE_IMAGE="1", TMPDIR=str(out), PYTHONDONTWRITEBYTECODE="1")
-    if name == "off":
-        env["COMFY_NATIVE_MASK"] = "0"
+def launch(mode, out):
+    env = dict(os.environ, TMPDIR=str(out), PYTHONDONTWRITEBYTECODE="1")
+    if mode == "fallback":
+        env["COMFY_NATIVE_IMAGE"] = "0"
     else:
-        env.pop("COMFY_NATIVE_MASK", None)
-    return subprocess.Popen([sys.executable, "-B", "-u", __file__, "--worker"],
+        env.pop("COMFY_NATIVE_IMAGE", None)
+    return subprocess.Popen([sys.executable, "-B", "-u", __file__, "--worker", mode],
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
 
 
@@ -199,13 +202,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", type=int, default=20, help="timed pairs per workflow")
     parser.add_argument("--warmup", type=int, default=2, help="untimed pairs per workflow")
-    parser.add_argument("--baseline", action="store_true", help="only check one unaccelerated run per graph")
+    parser.add_argument("--baseline", action="store_true", help="only check one off run per graph")
+    parser.add_argument("--full-fallback", action="store_true",
+                        help="disable native saving as well as masks in the off process")
     parser.add_argument("--reference", type=Path, help="check every run against a baseline summary.json")
     parser.add_argument("--out", type=Path, help="output directory, defaults to results/ or baseline/ beside script")
-    parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--worker", choices=("off", "on", "fallback"), help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.worker:
-        return worker()
+        return worker(args.worker)
     if args.runs < 1 or args.warmup < 0:
         parser.error("Use --runs >= 1 and --warmup >= 0")
     if not Path("input/example.png").is_file() or not Path("execution.py").is_file():
@@ -219,11 +224,12 @@ def main():
     info = {"python": platform.python_version(), "machine": platform.machine(), "system": platform.system(),
             "packages": {k: version(k) for k in ("comfy-native", "numpy", "torch", "scipy", "Pillow")},
             "example_sha256": sha256(Path("input/example.png").read_bytes()), "threads": 6,
-            "warmup": args.warmup, "runs": args.runs, "scenarios": {}}
+            "full_fallback": args.full_fallback, "warmup": args.warmup, "runs": args.runs, "scenarios": {}}
     procs = {}
     try:
         for method in methods:
-            procs[method] = launch(method, out)
+            mode = "fallback" if method == "off" and args.full_fallback else method
+            procs[method] = launch(mode, out)
         for spec in SCENARIOS:
             save(out / f"{spec}.json", workflow(spec))
             expected = reference[spec]["result"] if args.reference else None

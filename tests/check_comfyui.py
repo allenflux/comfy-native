@@ -14,7 +14,6 @@ from comfy.cli_args import args
 
 # A checkout may already be using this package. Always compare to upstream.
 os.environ["COMFY_NATIVE_IMAGE"] = "0"
-os.environ["COMFY_NATIVE_MASK"] = "0"
 args.cpu = True
 
 from comfy_api.latest._ui import ImageSaveHelper
