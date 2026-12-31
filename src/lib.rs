@@ -4,6 +4,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 mod image;
+mod mask;
 
 #[derive(FromPyObject)]
 enum Pixels<'py> {
@@ -48,5 +49,7 @@ fn convert(
 
 #[pymodule]
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    module.add_function(wrap_pyfunction!(convert, module)?)
+    module.add_function(wrap_pyfunction!(convert, module)?)?;
+    module.add_function(wrap_pyfunction!(mask::grow_mask, module)?)?;
+    module.add_function(wrap_pyfunction!(mask::image_color_to_mask, module)?)
 }

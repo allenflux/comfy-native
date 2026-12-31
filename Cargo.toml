@@ -1,7 +1,7 @@
 [package]
 name = "comfy-native"
-version = "0.1.0"
-description = "CPU image conversion for ComfyUI"
+version = "0.2.0"
+description = "CPU pixel conversion and mask operations for ComfyUI"
 repository = "https://github.com/allenflux/comfy-native"
 edition = "2024"
 rust-version = "1.88"

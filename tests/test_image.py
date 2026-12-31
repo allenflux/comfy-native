@@ -70,6 +70,14 @@ class ImageConversionTests(unittest.TestCase):
         self.check_pixels(data)
         self.check_pixels(data.astype(data.dtype.newbyteorder()))
 
+    def test_masked_arrays_keep_the_mask(self):
+        for dtype in (np.float32, np.float64):
+            image = np.ma.array([[0.5, 1.0]], mask=[[False, True]], dtype=dtype)
+            actual = image_to_uint8(image)
+            self.assertIsInstance(actual, np.ma.MaskedArray)
+            np.testing.assert_array_equal(actual.mask, image.mask)
+            self.assertEqual(actual[0, 0], 127)
+
     def test_invalid_input(self):
         with self.assertRaises(TypeError):
             image_to_uint8([[0.5]])
